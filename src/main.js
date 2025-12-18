@@ -1,3 +1,5 @@
 import "./style.css";
+import { App } from "./module/app.js";
 
-console.log('e');
+new App(document.getElementById("app")).start();
+
