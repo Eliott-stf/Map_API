@@ -26,8 +26,8 @@ export const loadEvents = () => {
 
 }
 
-export const saveEvents = (events){
-    localStorage.setItem(STORAGE_KEY, events);
+export const saveEvents = (events) => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringifyevents);
 }
 
 export const clearEvents = () => {

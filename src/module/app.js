@@ -4,56 +4,59 @@ import "leaflet/dist/leaflet.css";
 import markerIcon2xUrl from "leaflet/dist/images/marker-icon-2x.png"
 import markerShadowUrl from "leaflet/dist/images/marker-icon-2x.png"
 import markerIconUrl from "leaflet/dist/images/marker-icon-2x.png"
+import { MapEventsLayer } from "../events/mapEventsLayer.js";
+import { clearEvents, loadEvents, saveEvents } from "../events/eventsStore.js";
+import { EventsListView } from "../events/eventListView.js";
+import { eventModalView } from "../events/eventModalView.js";
 
-export class App{
+export class App {
 
-    #root;
-    #elDivMap = null;
-    #map = null;
-    #draftCoords = null;
-    #events = [];
-    #eventsLayer = null;
-    #eventListView = null;
-    #eventModalView = null;
+  #root;
+  #elDivMap = null;
+  #map = null;
+  #draftCoords = null;
+  #events = [];
+  #eventsLayer = null;
+  #eventListView = null;
+  #eventModalView = null;
 
 
 
-    constructor(rootEl){
-        if(!rootEl)throw new Error("Root élément div#app introuvable")
-        this.#root = rootEl;
-    }
+  constructor(rootEl) {
+    if (!rootEl) throw new Error("Root élément div#app introuvable")
+    this.#root = rootEl;
+  }
 
-    start(){
-        this.#loadDom();
-        this.#initMap();
-        console.log('app démarrée');
+  start() {
+    this.#loadDom();
+    this.#events = loadEvents();
+    this.#initMap();
+  }
 
-    }
+  /**
+   * méthode pr init la map
+   */
+  #initMap() {
+    //fix icon
+    Icon.Default.mergeOptions({
+      iconRetinaUrl: markerIcon2xUrl,
+      iconUrl: markerIconUrl,
+      shadowUrl: markerShadowUrl
+    })
 
-    /**
-     * méthode pr init la map
-     */
-    #initMap(){
-        //fix icon
-        Icon.Default.mergeOptions({
-            iconRetinaUrl: markerIcon2xUrl,
-            iconUrl: markerIconUrl,
-            shadowUrl: markerShadowUrl
-        })
+    this.#map = new LeafletMap(this.#elDivMap).setView(DEFAULT_VIEW.center, DEFAULT_VIEW.zoom);
 
-        this.#map = new LeafletMap(this.#elDivMap).setView(DEFAULT_VIEW.center, DEFAULT_VIEW.zoom);
+    new TileLayer(TILE_LAYER.url, TILE_LAYER.option).addTo(this.#map);
 
-        new TileLayer(TILE_LAYER.url, TILE_LAYER.option).addTo(this.#map);
+    const popup = new Popup();
+    this.#map.on("click", (evt) => this.#handleClickMap(evt, popup));
 
-        const popup = new Popup();
-        this.#map.on("click", ()=> console.log("clic on map"));
+    this.#eventsLayer = new MapEventsLayer(this.#map);
+    this.#eventsLayer.renderAll(this.#events);
+  }
 
-        /* this.#eventsLayer = new MapEventsLayer(this.#map);
-        this.#eventsLayer.renderAll(this.#events); */
-    }
-
-    #loadDom() {
-        this.#root.innerHTML = `
+  #loadDom() {
+    this.#root.innerHTML = `
       <div class="min-h-screen bg-slate-950 text-slate-100">
         <header class="sticky top-0 z-10 border-b border-white/10 bg-slate-950/80 backdrop-blur">
           <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
@@ -162,8 +165,90 @@ export class App{
 
     this.#elDivMap = this.#root.querySelector("#map");
 
-    }
- 
+    const listRoot = this.#root.querySelector("#eventsList");
+    const modal = this.#root.querySelector("#eventModal");
+    if(!listRoot || !modal) throw new Error("UI racine introuvable");
 
+    this.#eventListView = new EventsListView(listRoot, {onSelect: (evt)=> this.#eventsLayer?.focus(evt)});
+    this.#eventModalView = new eventModalView(modal, {onCancel: (evt) => {this.#eventModalView?.close()
+    this.#draftCoords = null;
+    this.#eventsLayer?.clearDraft();
+    },
+    onSubmit: (values)=> this.#submitEvent(values)
+    })
+
+    this.#eventListView.render(this.#events);
+
+    const clearBtn = this.#root.querySelector("clearEventBtn");
+    clearBtn?.addEventListener("click", () => this.#clearAllEvents());
+  }
+
+  #submitEvent(values){
+    if(!this.#draftCoords){
+      this.#eventModalView?.setError("Clique d'abord sur la carte pour choisir un point")
+    }
+
+    const {title, startDate, endDate} = values;
+    if(title.length < 2){
+      this.#eventModalView?.setError("Le titre doit faire au moins 2 caractères");
+      return;
+    }
+
+    if(!startDate || !endDate){
+      this.#eventModalView?.setError("Renseignez une date de début et de fin");
+      return;
+    }
+
+    if(!endDate < startDate){
+      this.#eventModalView?.setError("La date de fin doit etre supérieur ou égale a la date de début");
+      return;
+    }
+
+    const evt = {
+      id: crypto.randomUUID(),
+      title,
+      startDate,
+      endDate,
+      lng: this.#draftCoords.lng,
+      lat: this.#draftCoords.lat,
+      createdAt: new Date().toISOString()
+    }
+
+    this.#events = [evt, ...this.#events]
+    saveEvents(this.#events);
+    this.#eventsLayer?.upsert(evt);
+    this.#eventListView?.render(this.#events);
+    this.#eventModalView?.close({reset: true});
+    this.#eventsLayer?.clearDraft();
+    this.#draftCoords = null;
+
+
+  }
+
+  #clearAllEvents(){
+    if(!confirm("Supprimer tous les événements (localStorage) ?")) return;
+    this.#events = [];
+    clearEvents();
+    this.#eventListView?.render(this.#events);
+    this.#eventsLayer?.renderAll(this.#events);
+    this.#eventModalView?.close({reset:true});
+    this.#eventsLayer?.clearDraft();
+    this.#draftCoords = null;
+  }
+
+  #handleClickMap(evt, popup){
+      const {lat, lng} = evt.latlng
+      const coordsEl = this.#root.querySelector("#coords")
+      if(coordsEl) coordsEl.textContent = `lng: ${lng.toFixed(5)} lat: ${lat.toFixed(5)}`
+ 
+      popup
+      .setLatLng(evt.latlng)
+      .setContent(`Les coordonnées sont: ${lat.toFixed(5)}, ${lng.toFixed(5)}`)
+      .openOn(this.#map)
+ 
+      this.#draftCoords = {lng, lat}
+      this.#eventsLayer?.setDraft(this.#draftCoords)
+      this.#eventModalView?.open(this.#draftCoords)
+    }
 
 }
